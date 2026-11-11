@@ -44,7 +44,7 @@ does not is greyed out, and a line under them says why:
   which the cloud providers bill. The plug-in raises the token limit for
   thinking on its own, so a higher depth usually does not need a higher **Max
   Tokens**.
-- **Temperature** applies to the local models — the built-in llama.cpp engine,
+- **Temperature** accepts values from 0 to 2 and applies to the local models — the built-in llama.cpp engine,
   Ollama, LM Studio and an Other AI server — and to the cloud models that do
   not reason (`gpt-4.1`, Gemini 2.x). Lower values give more consistent
   wording. Models that reason set their own temperature (several refuse any
