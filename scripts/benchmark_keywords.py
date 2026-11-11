@@ -95,12 +95,17 @@ def main():
     parser.add_argument("--limit", type=int, default=30)
     parser.add_argument("--thinking", action="store_true", help="Enable the model's reasoning mode")
     parser.add_argument("--max-tokens", type=int, help="Total generation budget, including reasoning")
+    parser.add_argument("--temperature", type=float, default=0,
+                        help="Sampling temperature; baseline is greedy (0)")
+    parser.add_argument("--seed", type=int, help="Reset MLX sampling to this seed before each image")
     parser.add_argument("--context-file", type=Path, help="Private JSON mapping preview IDs to archive context")
     args = parser.parse_args()
     if args.max_tokens is None:
         args.max_tokens = 8192 if args.thinking else 512
     if args.max_tokens < 1:
         parser.error("--max-tokens must be positive")
+    if args.temperature < 0 or (args.seed is not None and args.seed < 0):
+        parser.error("Temperature and seed must be nonnegative")
     images = sorted(args.input.glob("*.jpg"))[: args.limit]
     if not images:
         parser.error("No JPEG previews found")
@@ -116,13 +121,14 @@ def main():
     provenance = model_path / "benchmark-provenance.json"
     model_info = json.loads(provenance.read_text()) if provenance.exists() else {}
     fingerprint = {"model": args.model, "model_info": model_info, "prompt_sha256": prompt_sha,
-                   "thinking": args.thinking, "max_tokens": args.max_tokens}
+                   "thinking": args.thinking, "max_tokens": args.max_tokens,
+                   "temperature": args.temperature, "seed": args.seed}
     if args.context_file:
         fingerprint["context_sha256"] = hashlib.sha256(args.context_file.read_bytes()).hexdigest()
     previous = []
     if args.output.exists():
         previous = [json.loads(line) for line in args.output.read_text().splitlines() if line]
-        legacy_defaults = {"thinking": False, "max_tokens": 512}
+        legacy_defaults = {"thinking": False, "max_tokens": 512, "temperature": 0, "seed": None}
         if any(any(row.get(key, legacy_defaults.get(key)) != value
                    for key, value in fingerprint.items()) for row in previous):
             parser.error("Existing output uses a different model, prompt or generation setting; choose another output")
@@ -137,12 +143,13 @@ def main():
     started = time.perf_counter()
     model, processor = load(args.model)
     config = load_config(args.model)
+    generation_config = model_path / "generation_config.json"
     info = {
         **fingerprint,
         "platform": platform.platform(),
         "versions": {name: importlib.metadata.version(name) for name in ("mlx", "mlx-vlm", "transformers")},
         "load_seconds": round(time.perf_counter() - started, 3),
-        "temperature": 0,
+        "checkpoint_generation_defaults": json.loads(generation_config.read_text()) if generation_config.exists() else {},
         "quantization": config.get("quantization"),
         "prompt": prompt_text,
     }
@@ -163,9 +170,11 @@ def main():
         row["input_prompt_sha256"] = hashlib.sha256(image_prompt.encode()).hexdigest()
         started = time.perf_counter()
         try:
+            if args.seed is not None:
+                mx.random.seed(args.seed)
             prompt = apply_chat_template(processor, config, image_prompt, num_images=1, enable_thinking=args.thinking)
             response = generate(model, processor, prompt, image=[str(path)], max_tokens=args.max_tokens,
-                                temperature=0, verbose=False, enable_thinking=args.thinking)
+                                temperature=args.temperature, verbose=False, enable_thinking=args.thinking)
             row["raw"] = response.text
             row["generation_tokens"] = response.generation_tokens
             row["finish_reason"] = response.finish_reason
@@ -195,8 +204,11 @@ def main():
     times = [latest[path.stem]["seconds"] for path in images if "result" in latest.get(path.stem, {})]
     if times:
         print(f"Valid: {len(times)}/{len(images)}; median {statistics.median(times):.2f}s; "
-              f"total {sum(times):.2f}s (model load excluded)", flush=True)
+              f"successful image time {sum(times):.2f}s (model load excluded)", flush=True)
         print(f"Images with normalization warnings: {sum(bool(row.get('warnings')) for row in latest.values())}")
+    input_ids = {path.stem for path in images}
+    attempt_seconds = sum(row["seconds"] for row in rows if row["id"] in input_ids)
+    print(f"Logged attempt time including failures: {attempt_seconds:.2f}s", flush=True)
     if errors:
         raise SystemExit(1)
 

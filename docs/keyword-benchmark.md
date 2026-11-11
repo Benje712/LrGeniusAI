@@ -46,6 +46,9 @@ match. Model loading is timed separately; the first image includes initial GPU/k
 `--limit 1` and a different output path for a smoke test first.
 Markdown code fences are stripped before parsing. Duplicate keywords are removed
 case-insensitively with an explicit warning; the original response is retained.
+Successful-image time and the time of all logged attempts (including failures) are
+reported separately. Interrupted partial images have no completed log row, so their
+spent time is excluded from both figures.
 
 For a precision comparison, download `mlx-community/gemma-4-12B-it-8bit` into a
 different model directory with its own `benchmark-provenance.json`, then rerun with
@@ -66,6 +69,14 @@ retains raw output privately, parses only the answer after the model's reasoning
 boundary, and reports token-limit failures rather than treating them as quality
 failures. The JSONL log records generated tokens and the finish reason. Compare the
 same model with and without thinking before attributing improvements to model size.
+The greedy baseline is a controlled comparison, not each model's recommended sampler.
+For a separate diagnostic retry, `--temperature` overrides the baseline and `--seed`
+resets sampling before each image. Other sampling defaults come from the checkpoint
+and are recorded in the run log. Qwen 3.6 recommends temperature 1.0, top-p 0.95 and
+top-k 20 for general thinking tasks ([model card](https://huggingface.co/Qwen/Qwen3.6-27B#best-practices));
+those top-p/top-k values are already in this checkpoint's generation configuration.
+Use a new output file for such retries; do not replace a baseline failure with a
+response generated under different settings or treat one retry as a full evaluation.
 
 For a separate context-assisted pass, add `--context-file` pointing to private JSON
 whose keys are preview IDs (`001`, etc.) and whose values contain the available
