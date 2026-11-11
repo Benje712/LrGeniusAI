@@ -1,0 +1,4 @@
+mlx-vlm==0.7.11
+pillow==13.0.0
+pillow-heif==1.8.1
+rawpy==0.28.0

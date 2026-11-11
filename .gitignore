@@ -38,6 +38,9 @@ docker-compose.yml
 # Codex CLI local config; machine-specific (absolute MCP server paths), the
 # same category as .claude/settings.local.json
 .codex/
+
+# Private keyword benchmark: photo previews, results, models and runtime.
+.benchmark-local/
 # MemPalace AI Context
 mempalace.yaml
 entities.json
