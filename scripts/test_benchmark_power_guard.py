@@ -27,8 +27,9 @@ def child(pid):
 
 
 class BatteryPolicyTests(unittest.TestCase):
-    def run_scenario(self, readings, children, finish_after):
+    def run_scenario(self, readings, children, finish_after, start_now=False):
         ticks = 0
+        launches = 0
         samples = iter(readings)
         pending_children = iter(children)
         last_reading = None
@@ -43,10 +44,12 @@ class BatteryPolicyTests(unittest.TestCase):
             return value
 
         def start(command):
+            nonlocal launches
             self.assertIsNotNone(last_reading)
-            self.assertGreaterEqual(last_reading[0], 30)
+            self.assertGreaterEqual(last_reading[0], 16 if start_now and launches == 0 else 30)
             self.assertTrue(last_reading[1])
             self.assertEqual(command[:2], ["caffeinate", "-i"])
+            launches += 1
             return next(pending_children)
 
         def stopping(signum):
@@ -65,7 +68,7 @@ class BatteryPolicyTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "state.json"
-            argv = ["guard", "--state-file", str(state), "--", sys.executable,
+            argv = ["guard", "--state-file", str(state)] + (["--start-now"] if start_now else []) + ["--", sys.executable,
                     "scripts/benchmark_keywords.py", "--output", "results.jsonl"]
             with (patch.object(sys, "argv", argv),
                   patch.object(guard, "read_battery", side_effect=read),
@@ -88,6 +91,12 @@ class BatteryPolicyTests(unittest.TestCase):
         first, second = child(101), child(102)
         self.run_scenario([(60, True), (90, False), (90, False), (30, True)],
                           [first, second], 4)
+        first.send_signal.assert_called_once_with(signal.SIGINT)
+
+    def test_start_now_is_one_time_and_keeps_the_pause_floor(self):
+        first, second = child(101), child(102)
+        self.run_scenario([(15, True), (26, False), (26, True), (15, True),
+                           (20, True), (29, True), (30, True)], [first, second], 7, start_now=True)
         first.send_signal.assert_called_once_with(signal.SIGINT)
 
     def test_no_battery_reading_stops_and_waits(self):

@@ -47,6 +47,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pause-at", type=int, default=15)
     parser.add_argument("--resume-at", type=int, default=30)
+    parser.add_argument("--start-now", action="store_true",
+                        help="Allow the first start on external power above pause-at; later resumes use resume-at")
     parser.add_argument("--state-file", type=Path, default=Path(".benchmark-local/power-guard-state.json"))
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -60,6 +62,7 @@ def main():
     args.state_file.parent.mkdir(parents=True, exist_ok=True)
     process = None
     previous_message = None
+    start_now_pending = args.start_now
 
     def status(mode, percent=None, ac_power=None, error=None):
         nonlocal previous_message
@@ -96,8 +99,9 @@ def main():
                 time.sleep(5)
                 continue
             if process is None:
-                if ac_power and percent >= args.resume_at:
+                if ac_power and (percent >= args.resume_at or (start_now_pending and percent > args.pause_at)):
                     process = subprocess.Popen(["caffeinate", "-i", *command])
+                    start_now_pending = False
                     status("running", percent, ac_power)
                 else:
                     status("waiting_for_charge", percent, ac_power)

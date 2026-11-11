@@ -98,6 +98,9 @@ although resumed runs include another first-image warmup. Its private state file
 `.benchmark-local/power-guard-state.json`. The guard controls only its own child and
 does not change system power settings or stop other applications. While a benchmark
 is active, `caffeinate -i` keeps that job awake; the charging wait allows idle sleep.
+When the charger has been upgraded and an immediate start is wanted, add
+`--start-now` before `--`. This permits the first start with external power above
+the pause threshold. It keeps the 15% stop rule and the 30% threshold for later resumes.
 
 Review unsupported keywords, unsupported caption details and important omissions
 against the actual images. Prefer useful, factual keywords over keyword count.
