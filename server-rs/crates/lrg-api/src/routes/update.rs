@@ -106,6 +106,17 @@ fn expected_sha256(entry: &Value) -> Option<&str> {
         .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
+fn validate_plugin_checksums(manifest: &Value) -> Result<(), &'static str> {
+    let Some(files) = manifest.get("plugin_files") else {
+        return Ok(());
+    };
+    let files = files.as_array().ok_or("plugin_files must be an array")?;
+    if files.iter().any(|entry| expected_sha256(entry).is_none()) {
+        return Err("every listed plugin file requires a valid SHA-256 checksum");
+    }
+    Ok(())
+}
+
 fn sha256_matches(data: &[u8], expected: &str) -> bool {
     sha256_hex(data).eq_ignore_ascii_case(expected)
 }
@@ -187,6 +198,10 @@ async fn update_apply(
             "update binary requires a valid SHA-256 checksum; use the full installer if necessary",
         );
     };
+
+    if let Err(message) = validate_plugin_checksums(manifest) {
+        return err(StatusCode::BAD_REQUEST, message);
+    }
 
     let current_exe = match std::env::current_exe() {
         Ok(p) => p,
@@ -422,6 +437,22 @@ mod tests {
         let expected = expected_sha256(&entry).expect("valid hex checksum");
         assert!(sha256_matches(b"", expected));
         assert!(!sha256_matches(b"changed", expected));
+    }
+
+    #[test]
+    fn preflight_checks_all_listed_plugin_files_before_an_update() {
+        let first = json!({"path": "First.lua", "sha256": "a".repeat(64)});
+        let second = json!({"path": "Second.lua", "sha256": "B".repeat(64)});
+        assert!(validate_plugin_checksums(&json!({})).is_ok());
+        assert!(validate_plugin_checksums(&json!({"plugin_files": []})).is_ok());
+        assert!(validate_plugin_checksums(&json!({"plugin_files": {}})).is_err());
+        assert!(
+            validate_plugin_checksums(&json!({"plugin_files": [first.clone(), second]})).is_ok()
+        );
+        assert!(
+            validate_plugin_checksums(&json!({"plugin_files": [first, {"path": "Second.lua"}]}))
+                .is_err()
+        );
     }
 
     #[test]
