@@ -99,6 +99,17 @@ fn sha256_hex(data: &[u8]) -> String {
         .collect()
 }
 
+fn expected_sha256(entry: &Value) -> Option<&str> {
+    entry
+        .get("sha256")
+        .and_then(Value::as_str)
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+fn sha256_matches(data: &[u8], expected: &str) -> bool {
+    sha256_hex(data).eq_ignore_ascii_case(expected)
+}
+
 fn err(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({"error": msg.into()}))).into_response()
 }
@@ -170,11 +181,12 @@ async fn update_apply(
     if !official_url(url) {
         return err(StatusCode::FORBIDDEN, not_official(url));
     }
-    let expected_sha256 = platform_entry
-        .get("sha256")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
+    let Some(expected) = expected_sha256(platform_entry) else {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "update binary requires a valid SHA-256 checksum; use the full installer if necessary",
+        );
+    };
 
     let current_exe = match std::env::current_exe() {
         Ok(p) => p,
@@ -203,8 +215,7 @@ async fn update_apply(
             )
         }
     };
-    let actual_sha256 = sha256_hex(&bytes);
-    if !expected_sha256.is_empty() && actual_sha256 != expected_sha256 {
+    if !sha256_matches(&bytes, expected) {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "downloaded update failed checksum verification",
@@ -294,11 +305,10 @@ async fn patch_plugin_files(
             ));
             continue;
         }
-        let expected = entry
-            .get("sha256")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
+        let Some(expected) = expected_sha256(entry) else {
+            warnings.push(format!("{rel_path}: missing or invalid SHA-256 checksum, skipped"));
+            continue;
+        };
         let content = match download(client, file_url, Duration::from_secs(30)).await {
             Ok(c) => c,
             Err(e) => {
@@ -306,7 +316,7 @@ async fn patch_plugin_files(
                 continue;
             }
         };
-        if !expected.is_empty() && sha256_hex(&content) != expected {
+        if !sha256_matches(&content, expected) {
             warnings.push(format!("{rel_path}: checksum mismatch, skipped"));
             continue;
         }
@@ -390,6 +400,28 @@ mod tests {
         assert!(!stays_inside("sub/../../x"));
         assert!(!stays_inside("/etc/passwd"));
         assert!(!stays_inside("./Init.lua"));
+    }
+
+    #[test]
+    fn update_entries_require_a_complete_hex_sha256() {
+        for entry in [
+            json!({}),
+            json!({"sha256": null}),
+            json!({"sha256": 123}),
+            json!({"sha256": ""}),
+            json!({"sha256": "a".repeat(63)}),
+            json!({"sha256": "a".repeat(65)}),
+            json!({"sha256": "g".repeat(64)}),
+            json!({"sha256": format!(" {}", "a".repeat(63))}),
+        ] {
+            assert!(expected_sha256(&entry).is_none());
+        }
+
+        let digest = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";
+        let entry = json!({"sha256": digest});
+        let expected = expected_sha256(&entry).expect("valid hex checksum");
+        assert!(sha256_matches(b"", expected));
+        assert!(!sha256_matches(b"changed", expected));
     }
 
     #[test]
